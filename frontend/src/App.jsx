@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -21,24 +21,51 @@ const deliveryPoints = [
 ];
 
 export default function App() {
-  const [selectedAlgo, setSelectedAlgo] = useState("ACO");
-  const [metrics, setMetrics] = useState({
-    distance: "13.2 km",
-    time: "32 min",
-    execTime: "1.42 sec",
-    twCompliance: "4 / 4 (100%)"
-  });
+  const [selectedAlgo, setSelectedAlgo] = useState("brute-force");
+  const [result, setResult] = useState(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState("");
 
-  const handleRunAlgorithm = () => {
-    if (selectedAlgo.includes("ACO") || selectedAlgo.includes("GA")) {
-      setMetrics({ distance: "13.2 km", time: "32 min", execTime: "1.42 sec", twCompliance: "4 / 4 (100%)" });
-    } else {
-      setMetrics({ distance: "14.9 km", time: "38 min", execTime: "0.01 sec", twCompliance: "3 / 4 (75%)" });
+  const handleRunAlgorithm = async () => {
+    setIsLoading(true);
+    setError("");
+
+    try {
+      const response = await fetch("/api/solve", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          instance_id: "brasov-5",
+          algorithm: selectedAlgo,
+          seed: 0,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.detail || "Nu s-a putut calcula ruta.");
+      }
+
+      setResult(data);
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : "A apărut o eroare la calcularea rutei."
+      );
+    } finally {
+      setIsLoading(false);
     }
   };
 
-  const polylineCoords = deliveryPoints.map(p => [p.lat, p.lon]);
-  polylineCoords.push([deliveryPoints[0].lat, deliveryPoints[0].lon]);
+  const routeOrder = result ? [0, ...result.tour, 0] : [0, 1, 2, 3, 4, 0];
+  const polylineCoords = routeOrder.map((stopPosition) => {
+    const point = deliveryPoints[stopPosition];
+    return [point.lat, point.lon];
+  });
 
   return (
     <div className="flex w-screen h-screen bg-[#16171d] text-[#9ca3af] overflow-hidden m-0 p-0">
@@ -62,26 +89,28 @@ export default function App() {
             value={selectedAlgo}
             onChange={(e) => setSelectedAlgo(e.target.value)}
           >
-            <option value="ACO">Ant Colony Optimization (ACO)</option>
-            <option value="GA">Algoritm Genetic (GA)</option>
-            <option value="SA">Simulated Annealing (SA)</option>
-            <option value="TSP2">TSP 2-Aproximativ (MST)</option>
-            <option value="Christofides">Christofides (1.5-Aproximativ)</option>
-            <option value="Clarke">Clarke-Wright Savings</option>
+            <option value="brute-force">Brute force (exact, up to 9 stops)</option>
           </select>
         </div>
 
         {/* Butoane Acțiune */}
         <button
           onClick={handleRunAlgorithm}
+          disabled={isLoading}
           className="w-full bg-[#c084fc] hover:bg-[#a855f7] text-[#16171d] font-bold py-3 rounded-lg flex items-center justify-center gap-2 shadow-lg transition-all cursor-pointer mt-2"
         >
-          ▶ Calculează Traseul Optim
+          {isLoading ? "Se calculează..." : "▶ Calculează Traseul Optim"}
         </button>
 
         <button className="w-full bg-[#1f2028] hover:bg-[#2e303a] text-[#f3f4f6] font-medium py-2.5 rounded-lg flex items-center justify-center gap-2 transition-all cursor-pointer mt-3 border border-[#2e303a]">
           📊 Raport Comparativ
         </button>
+
+        {error && (
+          <p role="alert" className="mt-4 text-sm text-red-400">
+            {error}
+          </p>
+        )}
 
         {/* Metrici / Rezultate */}
         <div className="mt-6 flex-1 flex flex-col gap-3">
@@ -89,19 +118,29 @@ export default function App() {
 
           <div className="bg-[#1f2028] border border-[#2e303a] p-3 rounded-lg flex justify-between items-center">
             <span className="text-xs text-[#9ca3af]">Distanță Totală</span>
-            <span className="font-bold text-[#f3f4f6]">{metrics.distance}</span>
+            <span className="font-bold text-[#f3f4f6]">
+              {result ? `${result.metrics.distance_km.toFixed(2)} km` : "—"}
+            </span>
           </div>
           <div className="bg-[#1f2028] border border-[#2e303a] p-3 rounded-lg flex justify-between items-center">
-            <span className="text-xs text-[#9ca3af]">Timp Estimat</span>
-            <span className="font-bold text-[#f3f4f6]">{metrics.time}</span>
+            <span className="text-xs text-[#9ca3af]">Timp de condus</span>
+            <span className="font-bold text-[#f3f4f6]">
+              {result ? `${result.metrics.travel_time_minutes.toFixed(1)} min` : "—"}
+            </span>
           </div>
           <div className="bg-[#1f2028] border border-[#2e303a] p-3 rounded-lg flex justify-between items-center">
-            <span className="text-xs text-[#9ca3af]">Timp Execuție</span>
-            <span className="font-bold text-emerald-400">{metrics.execTime}</span>
+            <span className="text-xs text-[#9ca3af]">Timp de așteptare</span>
+            <span className="font-bold text-[#f3f4f6]">
+              {result ? `${result.metrics.waiting_minutes.toFixed(1)} min` : "—"}
+            </span>
           </div>
           <div className="bg-[#1f2028] border border-[#2e303a] p-3 rounded-lg flex justify-between items-center">
-            <span className="text-xs text-[#9ca3af]">Ferestre Timp</span>
-            <span className="font-bold text-emerald-400">{metrics.twCompliance}</span>
+            <span className="text-xs text-[#9ca3af]">Ferestre respectate</span>
+            <span className="font-bold text-emerald-400">
+              {result
+                ? `${result.tour.length - result.metrics.late_stops} / ${result.tour.length}`
+                : "—"}
+            </span>
           </div>
         </div>
 
